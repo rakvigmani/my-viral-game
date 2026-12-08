@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>Slingstar</title>
+<meta name="claude:search" content="Slingstar is a one-tap arcade game where you sling a comet from orbit to orbit, building combos while climbing away from a rising void. It has levels, a daily challenge, badges, unlockable themes and score sharing.">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<link href="https://fonts.googleapis.com/css2?family=Bagel+Fat+One&family=Nunito:wght@600;900&display=swap" rel="stylesheet">
+<style>
+:root{box-sizing:border-box;color-scheme:dark;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+html,body{margin:0;height:100%;overflow:hidden;background:#17123a;color:#fff;font:600 16px Nunito,system-ui,sans-serif;touch-action:none;user-select:none;-webkit-user-select:none}
+#g{position:relative;height:100%}canvas{width:100%;height:100%;display:block}
+#ui{position:absolute;inset:0;display:flex;overflow:auto;padding:16px;touch-action:pan-y}
+#ui:empty{display:none}
+.p{margin:auto;width:min(340px,100%);text-align:center;background:#0d0a26d9;border-radius:28px;padding:22px}
+h1,h2{font-family:'Bagel Fat One',system-ui;font-weight:400;margin:0 0 8px;color:#ffd84d}h1{font-size:52px}h2{font-size:32px}
+button{font:900 17px Nunito,system-ui;color:#fff;background:#ffffff22;border:0;border-radius:16px;min-height:52px;width:100%;margin-top:8px;cursor:pointer}
+button.go{background:#ffd84d;color:#241a4d;font-size:22px;min-height:64px}button:disabled{opacity:.4}
+button:focus-visible{outline:3px solid #fff}.r{display:flex;gap:8px}
+.big{font:64px 'Bagel Fat One',system-ui;line-height:1.1}small{display:block;opacity:.8;margin:6px 0}
+#pause{position:absolute;right:10px;top:10px;width:52px;margin:0;display:none}
+</style></head><body>
+<div id="g"><canvas></canvas><button id="pause" data-a="pause" aria-label="Pause">II</button><div id="ui"></div></div>
+<script>
+const $=s=>document.querySelector(s),cv=$('canvas'),c=cv.getContext('2d'),ui=$('#ui'),TAU=Math.PI*2;
+const THEMES=[['Nebula',0,'#17123a','#4b2a7b','#ff5fa2','#ffd84d'],['Lagoon',300,'#03263a','#0b6e75','#4df0c0','#fff27a'],['Sunset',1000,'#2b0f3f','#b8435a','#ff9d4d','#fff'],['Aurora',2500,'#02140f','#3a2f8f','#9dff5c','#7ee8ff']];
+const BADGES={hop:['First sling',s=>s.hops>=1],combo:['5 perfects in a row',s=>s.maxCombo>=5],lv3:['Reach level 3',s=>s.level>=3],lv5:['Reach level 5',s=>s.level>=5],pts:['Score 1,000',s=>s.score>=1000],star:['10 stars in one run',s=>s.stars>=10]};
+let save={best:0,theme:0,sfx:true,music:false,badges:[],daily:{}};
+try{Object.assign(save,JSON.parse(localStorage.slingstar||'{}'))}catch(e){}
+const store=()=>{try{localStorage.slingstar=JSON.stringify(save)}catch(e){}};
+
+let ac,beat=0;
+function tone(f,d=.12,type='triangle',v=.12){try{ac=ac||new(window.AudioContext||window.webkitAudioContext)();ac.resume();const o=ac.createOscillator(),g=ac.createGain(),t=ac.currentTime;o.type=type;o.frequency.value=f;g.gain.setValueAtTime(v,t);g.gain.exponentialRampToValueAtTime(.001,t+d);o.connect(g).connect(ac.destination);o.start(t);o.stop(t+d)}catch(e){}}
+const sfx=(...a)=>save.sfx&&tone(...a);
+setInterval(()=>{if(save.music&&state==='play')tone([220,277,330,440,330,277,247,370][beat++%8],.25,'sine',.05)},260);
+
+let W,H,S,OX,DPR,state='menu',run,planets,me,parts=[],pops=[],cam=0,shake=0,time=0,rnd=Math.random;
+function resize(){DPR=Math.min(devicePixelRatio||1,2);const w=cv.clientWidth,h=cv.clientHeight;cv.width=w*DPR;cv.height=h*DPR;S=Math.min(w/400,h/620);W=w/S;H=h/S;OX=(W-400)/2}
+addEventListener('resize',resize);
+const today=()=>new Date().toLocaleDateString('en-CA');
+function seeded(str){let a=[...str].reduce((h,x)=>(h*31+x.charCodeAt(0))|0,7);return()=>{a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t^=t+Math.imul(t^t>>>7,61|t);return((t^t>>>14)>>>0)/4294967296}}
+
+function addPlanet(){const i=planets.length,p=planets[i-1],L=1+Math.floor(i/8);
+ const x=i?70+rnd()*260:200,y=i?p.y-(145+rnd()*40):0;
+ planets.push({i,bx:x,x,y,r:Math.max(32,50-L*3),mv:L>=2&&rnd()<.5?30+rnd()*30:0,ph:rnd()*6,moon:L>=3&&rnd()<.45,crumble:L>=4&&rnd()<.35,star:i>0&&rnd()<.45,age:0})}
+function start(daily){rnd=daily?seeded(today()):Math.random;planets=[];for(let i=0;i<6;i++)addPlanet();
+ run={daily,score:0,hops:0,level:1,combo:0,maxCombo:0,stars:0,best:save.best,new:[]};
+ me={on:planets[0],a:Math.PI/2,dir:1,R:50,x:200,y:50,vx:0,vy:0,t:0,trail:[]};
+ cam=-H*.68;parts=[];pops=[];run.void=260;state='play';show('')}
+
+function burst(x,y,col,n){for(let i=0;i<n&&parts.length<120;i++){const a=Math.random()*TAU,v=40+Math.random()*200;parts.push({x,y,vx:Math.cos(a)*v,vy:Math.sin(a)*v,l:1,col})}}
+const pop=(t,x,y)=>pops.push({t,x,y,l:1});
+function tap(){if(state!=='play'||!me.on)return;const v=520;
+ me.vx=-Math.sin(me.a)*me.dir*v;me.vy=Math.cos(me.a)*me.dir*v;me.from=me.on;me.on=null;me.t=0;sfx(300,.1,'square',.06);burst(me.x,me.y,'#fff',8)}
+function award(){for(const k in BADGES)if(!save.badges.includes(k)&&BADGES[k][1](run)){save.badges.push(k);run.new.push(BADGES[k][0]);pop('Badge: '+BADGES[k][0],200,cam+90);store()}}
+
+function land(p){const rx=me.x-p.x,ry=me.y-p.y,cross=rx*me.vy-ry*me.vx,off=Math.abs(cross)/520;
+ me.on=p;me.dir=cross>0?1:-1;me.a=Math.atan2(ry,rx);me.R=Math.hypot(rx,ry);p.age=0;
+ if(p.i>me.from.i){const n=p.i-me.from.i,perfect=off<p.r*.4;
+  run.combo=perfect?run.combo+1:0;run.maxCombo=Math.max(run.maxCombo,run.combo);
+  const m=Math.min(5,1+run.combo),pts=(10*n+(perfect?5:0)+(n>1?30:0))*m;run.score+=pts;run.hops=p.i;
+  pop((n>1?'Skip! ':perfect?'Perfect! ':'')+'+'+pts,p.x,p.y-p.r-14);
+  sfx(perfect?520+run.combo*60:420,.2);burst(p.x,p.y,THEMES[save.theme][perfect?5:4],perfect?28:12);shake=perfect?6:2;
+  while(planets.length<p.i+7)addPlanet();
+  const L=1+Math.floor(p.i/8);award();
+  if(L>run.level){run.level=L;run.score+=L*50;award();state='level';[523,659,784].forEach((f,i)=>setTimeout(()=>sfx(f,.25),i*110));
+   show(`<h2>Level ${L-1} complete</h2><div class="big">${run.score}</div><small>Milestone bonus +${L*50}</small><p>${['Next: planets start drifting.','Next: watch for orbiting rocks.','Next: cracked planets throw you off.'][L-2]||'Next: everything gets faster.'}</p><button class="go" data-a="resume">Next level</button>`)}}}
+
+function die(why){if(state!=='play')return;state='dead';sfx(110,.5,'sawtooth');burst(me.x,me.y,'#ff6b6b',50);shake=14;
+ const record=run.score>save.best;if(record)save.best=run.score;
+ if(run.daily)save.daily[today()]=Math.max(save.daily[today()]||0,run.hops);store();
+ const msg=record?'New personal best. The galaxy noticed.':run.best-run.score<100?`So close! Just ${run.best-run.score+1} more to beat your best.`:['Space is big. You found the empty part.','Gravity: 1. You: 0.','That comet had a family.','Bold angle. Wrong, but bold.'][Math.random()*4|0];
+ const r=run;setTimeout(()=>{if(state!=='dead'||run!==r)return;state='over';
+ show(`<h2>${why}</h2><div class="big">${r.score}</div><small>Best ${save.best}, level ${r.level}, ${r.hops} planets</small>${r.daily?`<small>Daily goal: ${r.hops>=15?'complete!':r.hops+' of 15 planets'}</small>`:''}<p>${msg}</p>${r.new.length?`<small>New badges: ${r.new.join(', ')}</small>`:''}<button class="go" data-a="${r.daily?'daily':'play'}">Play again</button><div class="r"><button data-a="share">Share score</button><button data-a="menu">Home</button></div><small id="msg"></small>`)},600)}
+
+function show(h){ui.innerHTML=h?`<div class="p">${h}</div>`:'';$('#pause').style.display=state==='play'?'block':'none'}
+function menu(){state='menu';const d=save.daily[today()]||0;show(`<h1>Slingstar</h1><p>Tap to let go. Catch the next orbit.<br>Aim through the middle for combos.</p><button class="go" data-a="play">Play</button><button data-a="daily">Daily challenge: ${d>=15?'done ✓':d+' of 15'}</button><div class="r"><button data-a="badges">Badges</button><button data-a="settings">Settings</button></div><small>Best score ${save.best}</small>`)}
+let back='menu';
+function settings(){show(`<h2>Settings</h2><button data-a="sfx">Sound effects: ${save.sfx?'on':'off'}</button><button data-a="music">Music: ${save.music?'on':'off'}</button><small>Themes unlock with your best score</small>${THEMES.map((t,i)=>`<button data-a="theme" data-i="${i}" ${save.best<t[1]?'disabled':''}>${t[0]}${save.theme===i?' ✓':save.best<t[1]?' at '+t[1]:''}</button>`).join('')}<button data-a="full">Full screen</button><button class="go" data-a="back">Done</button><small id="msg"></small>`)}
+const pauseScreen=()=>show(`<h2>Paused</h2><button class="go" data-a="resume">Resume</button><button data-a="${run.daily?'daily':'play'}">Restart</button><button data-a="settings">Settings</button><button data-a="menu">Home</button>`);
+function pause(){if(state==='play'){state='pause';pauseScreen()}}
+const note=t=>{const m=$('#msg');if(m){m.textContent=t;m.style.userSelect='text'}};
+const A={play:()=>start(false),daily:()=>start(true),menu,pause,
+ resume(){state='play';run.void=Math.max(run.void,me.y+260);show('')},
+ settings(){back=state==='pause'?'pause':'menu';settings()},
+ back(){back==='pause'?pauseScreen():menu()},
+ sfx(){save.sfx=!save.sfx;store();settings();sfx(600)},
+ music(){save.music=!save.music;store();settings()},
+ theme(b){save.theme=+b.dataset.i;store();settings()},
+ full(){const f=()=>note('Full screen isn’t available here.');try{document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen().catch(f)}catch(e){f()}},
+ badges(){show(`<h2>Badges</h2>${Object.entries(BADGES).map(([k,b])=>`<p>${save.badges.includes(k)?'🏅':'🔒'} ${b[0]}</p>`).join('')}<button class="go" data-a="menu">Done</button>`)},
+ share(){const t=`I scored ${run.score} in Slingstar (level ${run.level}${run.daily?', daily '+today():''}). Can you beat it?`;
+  const copy=()=>{try{navigator.clipboard.writeText(t).then(()=>note('Copied. Paste it to a friend.'),()=>note(t))}catch(e){note(t)}};
+  navigator.share?navigator.share({text:t}).catch(e=>e.name!=='AbortError'&&copy()):copy()}};
+document.addEventListener('click',e=>{const b=e.target.closest('[data-a]');if(b)A[b.dataset.a](b)});
+cv.addEventListener('pointerdown',e=>{e.preventDefault();tap()});
+addEventListener('keydown',e=>{if(e.repeat)return;
+ if((e.code==='Space'||e.code==='ArrowUp'||e.code==='Enter')&&state==='play'){e.preventDefault();tap()}
+ else if(e.code==='KeyP'||e.code==='Escape'){state==='pause'?A.resume():pause()}
+ else if(e.code==='KeyR'&&['over','dead','pause','play'].includes(state))start(run.daily)});
+document.addEventListener('visibilitychange',()=>document.hidden&&pause());
+
+function update(dt){time+=dt;
+ for(const p of planets)p.x=p.bx+Math.sin(time*1.4+p.ph)*p.mv;
+ if(me.on){const p=me.on;me.a+=me.dir*Math.min(5,2.7+run.level*.25)*dt;me.R+=(p.r-me.R)*Math.min(1,dt*8);
+  me.x=p.x+Math.cos(me.a)*me.R;me.y=p.y+Math.sin(me.a)*me.R;p.age+=dt;if(p.crumble&&p.age>2.4)tap()}
+ else{me.t+=dt;me.x+=me.vx*dt;me.y+=me.vy*dt;
+  if(me.x<8||me.x>392){me.vx*=-1;me.x=Math.max(8,Math.min(392,me.x));sfx(200,.05)}
+  for(const p of planets){if(p!==me.from&&Math.hypot(me.x-p.x,me.y-p.y)<p.r+8){land(p);break}}
+  if(!me.on&&(me.t>1.4||me.y>cam+H))die('Lost in space')}
+ for(const p of planets){if(p.star&&Math.hypot(me.x-p.x,me.y-p.y-80)<20){p.star=false;run.stars++;run.score+=25*Math.min(5,1+run.combo);sfx(990,.15);burst(me.x,me.y,'#ffd84d',14);award()}
+  if(p.moon&&!me.on){const a=time*2+p.ph;if(Math.hypot(me.x-p.x-Math.cos(a)*(p.r+28),me.y-p.y-Math.sin(a)*(p.r+28))<14)die('Rock to the face')}}
+ if(run.hops>0)run.void-=(14+run.level*7)*dt;
+ run.void=Math.min(run.void,cam+H+90);
+ if(me.y>run.void)die('The void got you');
+ const ref=me.on?me.on.y:Math.min(me.from.y,me.y+80);cam+=(ref-H*.68-cam)*Math.min(1,dt*4)}
+
+const dot=(x,y,r,col)=>{c.fillStyle=col;c.beginPath();c.arc(x,y,r,0,TAU);c.fill()};
+function draw(dt){const T=THEMES[save.theme];c.setTransform(DPR*S,0,0,DPR*S,0,0);
+ const g=c.createLinearGradient(0,0,0,H);g.addColorStop(0,T[2]);g.addColorStop(1,T[3]);c.fillStyle=g;c.fillRect(0,0,W,H);
+ for(let i=0;i<50;i++)dot(i*97%W,((i*173-cam*(.1+i%3*.08))%H+H)%H,1+i%3*.5,'#ffffff77');
+ if(!run)return;
+ c.save();shake*=.88;c.translate(OX+(Math.random()-.5)*shake,-cam+(Math.random()-.5)*shake);
+ c.fillStyle='#ffffff0a';c.fillRect(0,cam,400,H);
+ for(const p of planets){c.lineWidth=2;c.strokeStyle='#ffffff55';c.setLineDash(p.crumble?[5,9]:[]);c.beginPath();c.arc(p.x,p.y,p.r,0,TAU);c.stroke();c.setLineDash([]);
+  dot(p.x,p.y,p.r*.42,p.crumble?'#a59ab8':T[4]);dot(p.x-p.r*.12,p.y-p.r*.12,p.r*.14,'#ffffff66');
+  if(p.moon){const a=time*2+p.ph;dot(p.x+Math.cos(a)*(p.r+28),p.y+Math.sin(a)*(p.r+28),9,'#ff6b6b')}
+  if(p.star){c.fillStyle='#ffd84d';c.font='24px system-ui';c.textAlign='center';c.fillText('★',p.x,p.y+89)}}
+ if(me.on&&run.level===1)for(let i=1;i<8;i++)dot(me.x-Math.sin(me.a)*me.dir*i*18,me.y+Math.cos(me.a)*me.dir*i*18,2.5,'#ffffff99');
+ me.trail.push([me.x,me.y]);if(me.trail.length>14)me.trail.shift();
+ if(state!=='dead'&&state!=='over'){me.trail.forEach((q,i)=>dot(q[0],q[1],i*.55,T[5]+'55'.slice(0,T[5].length>4?2:0)));dot(me.x,me.y,9,T[5])}
+ parts=parts.filter(q=>(q.l-=dt*1.6)>0);for(const q of parts){q.x+=q.vx*dt;q.y+=q.vy*dt;c.globalAlpha=q.l;dot(q.x,q.y,3,q.col)}
+ c.textAlign='center';c.fillStyle='#fff';c.font='900 18px Nunito,system-ui';
+ pops=pops.filter(q=>(q.l-=dt*.8)>0);for(const q of pops){c.globalAlpha=q.l;c.fillText(q.t,Math.max(90,Math.min(310,q.x)),q.y-(1-q.l)*30)}
+ c.globalAlpha=1;c.fillStyle='#ff3d7f99';c.fillRect(-OX-20,run.void,W+40,H);
+ c.restore();
+ c.fillStyle='#fff';c.textAlign='left';c.font="40px 'Bagel Fat One',system-ui";c.fillText(run.score,OX+14,46);
+ c.font='900 14px Nunito,system-ui';c.fillText(`Level ${run.level}   Best ${Math.max(save.best,run.score)}${run.combo?'   x'+Math.min(5,run.combo+1):''}`,OX+14,68);
+ c.fillRect(OX+14,78,(run.hops%8)*15,5)}
+let last=0;
+function loop(t){const dt=Math.min(.033,(t-last)/1000||0);last=t;if(state==='play')update(dt);draw(state==='pause'||state==='level'?0:dt);requestAnimationFrame(loop)}
+resize();menu();requestAnimationFrame(loop);
+</script></body></html>
